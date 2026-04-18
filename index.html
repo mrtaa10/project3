@@ -1,0 +1,596 @@
+import { useState, useCallback, useEffect } from "react";
+/* ════════════════════════════════
+   CIPHER VAULT  v4.0
+════════════════════════════════ */
+/* ── Crypto Helpers ── */
+async function aesEncrypt(text, password) {
+  const enc = new TextEncoder();
+  const km  = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv   = crypto.getRandomValues(new Uint8Array(12));
+  const key  = await crypto.subtle.deriveKey(
+    { name:"PBKDF2", salt, iterations:100000, hash:"SHA-256" },
+    km, { name:"AES-GCM", length:256 }, false, ["encrypt"]
+  );
+  const ct  = await crypto.subtle.encrypt({ name:"AES-GCM", iv }, key, enc.encode(text));
+  const buf = new Uint8Array(16 + 12 + ct.byteLength);
+  buf.set(salt,0); buf.set(iv,16); buf.set(new Uint8Array(ct),28);
+  return btoa(String.fromCharCode(...buf));
+}
+async function aesDecrypt(b64, password) {
+  const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const enc  = new TextEncoder();
+  const km   = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key  = await crypto.subtle.deriveKey(
+    { name:"PBKDF2", salt:data.slice(0,16), iterations:100000, hash:"SHA-256" },
+    km, { name:"AES-GCM", length:256 }, false, ["decrypt"]
+  );
+  const plain = await crypto.subtle.decrypt({ name:"AES-GCM", iv:data.slice(16,28) }, key, data.slice(28));
+  return new TextDecoder().decode(plain);
+}
+function xorEnc(text,k){ k=k||"cv"; return btoa(Array.from(text).map((c,i)=>String.fromCharCode(c.charCodeAt(0)^k.charCodeAt(i%k.length))).join("")); }
+function xorDec(b64,k){ k=k||"cv"; try{ return Array.from(atob(b64)).map((c,i)=>String.fromCharCode(c.charCodeAt(0)^k.charCodeAt(i%k.length))).join(""); } catch{ throw new Error("
+const rot13 = s => s.replace(/[a-zA-Z]/g,c=>String.fromCharCode((c<='Z'?90:122)>=(c=c.charCodeAt(0)+13)?c:c-26));
+const caesarEnc=(t,n)=>t.replace(/[a-zA-Z]/g,c=>String.fromCharCode(((c.charCodeAt(0)-(c<'a'?65:97)+ +n)%26)+(c<'a'?65:97)));
+const caesarDec=(t,n)=>caesarEnc(t,26-(+n%26));
+function pwStrength(pw){ if(!pw)return 0; let s=0; if(pw.length>=8)s+=25; if(pw.length>=16)s+=20; if(/[A-Z]/.test(pw))s+=15; if(/[0-9]/.test(pw))s+=15; if(/[^A-Za-z0-9]/.test(pw))s+=25; return Math.min(s,100); }
+function genPwd(len=20){ const ch="ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%^&*"; return Array.from(crypto.getRandomValues(new Uint8Array(len))).map(b=>ch[b%ch.length]).join(""); }
+const ALGOS = [
+  { id:"aes256", label:"AES-256-GCM", badge:"MILITARY", color:"#00e87a", need_pw:true,  icon:"
+  { id:"xor",    label:"XOR Cipher",  badge:"KEYED",    color:"#00c8ff", need_pw:true,  icon:"
+  { id:"base64", label:"Base64",      badge:"ENCODE",   color:"#f5c842", need_pw:false, icon:"
+  { id:"rot13",  label:"ROT-13",      badge:"CLASSIC",  color:"#ff607a", need_pw:false, icon:"
+  { id:"caesar", label:"Caesar",      badge:"ANCIENT",  color:"#ff9044", need_pw:false, icon:"
+];
+const CATS = [" ﻋﺎم"," ﻋﻤﻞ"," ﺷﺨﺼﻲ"," ﻣﺎﻟﻲ"," ﻛﻠﻤﺎت ﻣﺮور"];
+/* ════ SPLASH SCREEN ════ */
+function SplashScreen({ onDone }) {
+  const [phase, setPhase] = useState(0);
+  // phase 0 = fade in logo, phase 1 = pulse, phase 2 = fade out
+  useEffect(() => {
+    const t1 = setTimeout(() => setPhase(1), 600);
+    const t2 = setTimeout(() => setPhase(2), 2400);
+    const t3 = setTimeout(() => onDone(), 3100);
+    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+  }, [onDone]);
+  return (
+    <div style={{
+      position:"fixed", inset:0, zIndex:9999,
+      background:"#070d12",
+      display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center",
+      opacity: phase === 2 ? 0 : 1,
+      transition: phase === 2 ? "opacity 0.7s ease" : "none",
+      backgroundImage:`radial-gradient(ellipse 70% 60% at 50% 50%, rgba(0,232,122,0.1) 0%, transparent 70%)`,
+    }}>
+      <style>{`
+        @keyframes gridPulse {
+          0%,100%{opacity:0.4} 50%{opacity:1}
+        }
+        @keyframes logoAppear {
+          0%{opacity:0; transform:scale(0.7) translateY(20px)}
+          100%{opacity:1; transform:scale(1) translateY(0)}
+        }
+        @keyframes subtitleAppear {
+          0%{opacity:0; transform:translateY(10px)}
+          100%{opacity:1; transform:translateY(0)}
+        }
+        @keyframes ringPulse {
+          0%{transform:scale(1); opacity:0.6}
+          50%{transform:scale(1.12); opacity:1}
+          100%{transform:scale(1); opacity:0.6}
+        }
+        @keyframes scanLine {
+          0%{top:10%} 100%{top:90%}
+        }
+        @keyframes dotBlink {
+          0%,100%{opacity:0.2} 50%{opacity:1}
+        }
+        @keyframes barFill {
+          0%{width:0%} 100%{width:100%}
+        }
+      `}</style>
+      {/* Grid background */}
+      <div style={{
+        position:"absolute", inset:0, pointerEvents:"none",
+        backgroundImage:`linear-gradient(rgba(0,232,122,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,232,122,0.04) 1px,transparent 1px)`,
+        backgroundSize:"44px 44px",
+        animation:"gridPulse 2s ease-in-out infinite",
+      }}/>
+      {/* Scan line */}
+      <div style={{
+        position:"absolute", left:0, right:0, height:2,
+        background:"linear-gradient(90deg,transparent,rgba(0,232,122,0.3),transparent)",
+        animation:"scanLine 1.8s linear infinite",
+      }}/>
+      {/* Ring */}
+      <div style={{
+        position:"absolute",
+        width:260, height:260,
+        borderRadius:"50%",
+        border:"1px solid rgba(0,232,122,0.15)",
+        animation: phase>=1 ? "ringPulse 1.4s ease-in-out infinite" : "none",
+      }}/>
+      <div style={{
+        position:"absolute",
+        width:320, height:320,
+        borderRadius:"50%",
+        border:"1px solid rgba(0,232,122,0.07)",
+        animation: phase>=1 ? "ringPulse 1.4s ease-in-out infinite 0.3s" : "none",
+      }}/>
+      {/* Logo icon */}
+      <div style={{
+        width:100, height:100, borderRadius:24,
+        border:"2px solid rgba(0,232,122,0.5)",
+        background:"rgba(0,232,122,0.08)",
+        display:"flex", alignItems:"center", justifyContent:"center",
+        fontSize:48,
+        boxShadow:"0 0 60px rgba(0,232,122,0.3), inset 0 0 30px rgba(0,232,122,0.05)",
+        animation:"logoAppear 0.6s cubic-bezier(0.34,1.56,0.64,1) forwards",
+        opacity:0,
+        marginBottom:28,
+        position:"relative", zIndex:2,
+      }}>⬡</div>
+      {/* Title */}
+      <div style={{
+        fontFamily:"'Share Tech Mono', monospace",
+        fontSize:38, fontWeight:700, letterSpacing:8,
+        color:"#00e87a",
+        textShadow:"0 0 40px rgba(0,232,122,0.7), 0 0 80px rgba(0,232,122,0.3)",
+        animation:"logoAppear 0.6s cubic-bezier(0.34,1.56,0.64,1) 0.15s forwards",
+        opacity:0, position:"relative", zIndex:2,
+        marginBottom:12,
+      }}>CIPHER VAULT</div>
+      {/* Subtitle */}
+      <div style={{
+        fontFamily:"'Share Tech Mono', monospace",
+        fontSize:13, letterSpacing:5, color:"rgba(0,232,122,0.4)",
+        animation:"subtitleAppear 0.5s ease 0.5s forwards",
+        opacity:0, position:"relative", zIndex:2,
+        marginBottom:48,
+      }}>DATA ENCRYPTION SYSTEM  v4.0</div>
+      {/* Loading bar */}
+      <div style={{
+        width:220, height:2, background:"rgba(0,232,122,0.1)",
+        borderRadius:2, overflow:"hidden",
+        position:"relative", zIndex:2,
+      }}>
+        <div style={{
+          height:"100%", borderRadius:2,
+          background:"linear-gradient(90deg,rgba(0,232,122,0.4),#00e87a)",
+          boxShadow:"0 0 10px rgba(0,232,122,0.6)",
+          animation:"barFill 2s linear 0.3s forwards",
+          width:"0%",
+        }}/>
+      </div>
+      {/* Dots */}
+      <div style={{ display:"flex", gap:8, marginTop:16, position:"relative", zIndex:2 }}>
+        {[0,1,2].map(i=>(
+          <div key={i} style={{
+            width:5, height:5, borderRadius:"50%", background:"#00e87a",
+            animation:`dotBlink 1.2s ease ${i*0.2}s infinite`,
+          }}/>
+        ))}
+      </div>
+    </div>
+  );
+}
+/* ════ MAIN APP ════ */
+export default function App() {
+  const [splash,   setSplash]   = useState(true);
+  const [screen,   setScreen]   = useState("main");
+  const [mode,     setMode]     = useState("encrypt");
+  const [algoId,   setAlgoId]   = useState("aes256");
+  const [input,    setInput]    = useState("");
+  const [output,   setOutput]   = useState("");
+  const [password, setPassword] = useState("");
+  const [showPw,   setShowPw]   = useState(false);
+  const [shift,    setShift]    = useState(7);
+  const [loading,  setLoading]  = useState(false);
+  const [status,   setStatus]   = useState(null);
+  const [copied,   setCopied]   = useState(false);
+  const [vault,    setVault]    = useState([]);
+  const [vName,    setVName]    = useState("");
+  const [vCat,     setVCat]     = useState(CATS[0]);
+  const [genLen,   setGenLen]   = useState(20);
+  const [genPw,    setGenPw]    = useState("");
+  const [appIn,    setAppIn]    = useState(false);
+  const handleSplashDone = useCallback(() => {
+    setSplash(false);
+    setTimeout(() => setAppIn(true), 50);
+  }, []);
+  const algo     = ALGOS.find(a => a.id === algoId);
+  const strength = pwStrength(password);
+  const sColor   = strength<30?"#ff4466":strength<60?"#ffaa00":strength<85?"#44ccff":"#00e87a";
+  const sLabel   = strength<30?"ﺿﻌﯿﻒ":strength<60?"ﻣﺘﻮﺳﻂ":strength<85?"ﻗﻮي":"ﻣﻤﺘﺎز ✓";
+  const run = useCallback(async () => {
+    if (!input.trim())             return setStatus({ok:false, msg:"⚠  ًأدﺧﻞ اﻟﻨﺺ أوﻻ"});
+    if (algo.need_pw && !password) return setStatus({ok:false, msg:"⚠  اﻟﺨﻮارزم ﯾﺤﺘﺎج ﻛﻠﻤﺔ ﻣﺮور
+    setLoading(true); setStatus(null); setOutput("");
+    try {
+      let r="";
+      if      (algoId==="aes256") r = mode==="encrypt" ? await aesEncrypt(input,password) : await aesDecrypt(input,password);
+      else if (algoId==="xor")    r = mode==="encrypt" ? xorEnc(input,password) : xorDec(input,password);
+      else if (algoId==="base64") r = mode==="encrypt" ? btoa(unescape(encodeURIComponent(input))) : decodeURIComponent(escape(atob(input)));
+      else if (algoId==="rot13")  r = rot13(input);
+      else if (algoId==="caesar") r = mode==="encrypt" ? caesarEnc(input,shift) : caesarDec(input,shift);
+      setOutput(r);
+      setStatus({ok:true, msg: mode==="encrypt"?"✓  ﺗﻢ اﻟﺘﺸﻔﯿﺮ ﺑﻨﺠﺎح":"✓  ﺗﻢ ﻓﻚ اﻟﺘﺸﻔﯿﺮ ﺑﻨﺠﺎح
+    } catch(e) {
+      setStatus({ok:false, msg:"  "+(e.message||"ﺧﻄﺄ — ﺗﺤﻘﻖ ﻣﻦ اﻟﻤﻔﺘﺎح واﻟﻨﺺ")});
+    }
+    setLoading(false);
+  }, [input, password, algoId, mode, shift, algo]);
+  const copy = async txt => { await navigator.clipboard.writeText(txt).catch(()=>{}); setCopied(true); setTimeout(()=>setCopied(false),1800); };
+  const saveVault = () => {
+    if (!output||!vName.trim()) return setStatus({ok:false, msg:"⚠  أدﺧﻞ اﺳﻤﺎً ﻟﻠﺤﻔﻆ ﻓﻲ اﻟﺨﺰﻧﺔ
+    setVault(v=>[...v,{id:Date.now(),name:vName,data:output,algo:algo.label,algoColor:algo.color,cat:vCat,mode,date:new Date().toLocaleString("ar")}]);
+    setVName(""); setStatus({ok:true,msg:"✓  ﺗﻢ اﻟﺤﻔﻆ ﻓﻲ اﻟﺨﺰﻧﺔ"});
+  };
+  const swapIO = () => { setInput(output); setOutput(""); setMode(m=>m==="encrypt"?"decrypt":"encrypt"); };
+  /* ── Design tokens ── */
+  const C = {
+    bg:"#070d12", panel:"rgba(8,20,30,0.92)", border:"rgba(0,232,122,0.13)",
+    green:"#00e87a", blue:"#00c8ff", dim:"#2a5a4a", text:"#cce8da",
+    mono:"'Share Tech Mono', monospace", body:"'Rajdhani', sans-serif",
+  };
+  const card = (extra={}) => ({
+    background:C.panel, border:`1px solid ${C.border}`,
+    borderRadius:14, padding:"24px 26px", backdropFilter:"blur(12px)", ...extra,
+  });
+  const fieldLabel = txt => (
+    <div style={{fontSize:12, letterSpacing:3, color:"#00e87a66", marginBottom:10,
+      fontFamily:C.mono, textTransform:"uppercase", display:"flex", alignItems:"center", gap:8}}>
+      <span style={{display:"inline-block",width:20,height:1,background:"#00e87a2a"}}/>
+      {txt}
+      <span style={{display:"inline-block",flex:1,height:1,background:"#00e87a2a"}}/>
+    </div>
+  );
+  const inputCss = {
+    width:"100%", background:"rgba(0,232,122,0.04)", border:"1px solid rgba(0,232,122,0.18)",
+    borderRadius:9, color:"#b8f0d4", fontFamily:C.mono, fontSize:15, padding:"13px 16px",
+    outline:"none", boxSizing:"border-box", transition:"border .2s, box-shadow .2s",
+  };
+  const Btn = ({children, color=C.green, hollow=false, onClick, disabled=false, style={}}) => (
+    <button onClick={onClick} disabled={disabled} style={{
+      padding:"11px 22px", borderRadius:9, border:`1px solid ${color}`,
+      background: hollow?"transparent":`${color}18`,
+      color, fontFamily:C.body, fontWeight:700, fontSize:16, letterSpacing:2,
+      cursor:disabled?"not-allowed":"pointer", opacity:disabled?0.6:1,
+      textShadow:`0 0 8px ${color}44`, transition:"all .18s", ...style,
+    }}>{children}</button>
+  );
+  /* ─── MAIN SCREEN ─── */
+  const MainScreen = () => (
+    <div style={{display:"flex", flexDirection:"column", gap:18, paddingTop:18}}>
+      {/* Mode Toggle */}
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:5, ...card({padding:5})}}>
+        {[["encrypt","  00#","ﺗﺸﻔﯿﺮe87a"],["decrypt","  00#","ﻓﻚ اﻟﺘﺸﻔﯿﺮc8ff"]].map(([m,lbl,c])=>(
+          <button key={m} onClick={()=>setMode(m)} style={{
+            padding:"15px 0", border:"none", borderRadius:10, cursor:"pointer",
+            fontFamily:C.body, fontWeight:700, fontSize:18, letterSpacing:2,
+            background:mode===m?`${c}1a`:"transparent",
+            color:mode===m?c:"#2e5e52",
+            boxShadow:mode===m?`inset 0 -2px 0 ${c}`:"none",
+            transition:"all .2s",
+          }}>{lbl}</button>
+        ))}
+      </div>
+      {/* Algo Picker */}
+      <div style={card()}>
+        {fieldLabel("اﺧﺘﺮ اﻟﺨﻮارزﻣﯿﺔ")}
+        <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))", gap:11}}>
+          {ALGOS.map(a=>(
+            <button key={a.id} onClick={()=>setAlgoId(a.id)} style={{
+              padding:"14px 16px", borderRadius:11, cursor:"pointer", textAlign:"right",
+              border:`1px solid ${algoId===a.id?a.color:"rgba(255,255,255,0.07)"}`,
+              background:algoId===a.id?`${a.color}12`:"rgba(0,16,26,0.5)",
+              boxShadow:algoId===a.id?`0 0 22px ${a.color}22`:"none",
+              transition:"all .2s",
+            }}>
+              <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:7}}>
+                <span style={{fontSize:22}}>{a.icon}</span>
+                <span style={{fontSize:10, padding:"3px 9px", borderRadius:20, letterSpacing:1,
+                  border:`1px solid ${a.color}44`, color:a.color, background:`${a.color}10`,
+                  fontFamily:C.mono}}>{a.badge}</span>
+              </div>
+              <div style={{fontWeight:700, fontSize:16, color:algoId===a.id?a.color:"#88aaaa", marginBottom:4}}>{a.label}</div>
+              <div style={{fontSize:13, color:"#3a6e6e", lineHeight:1.4}}>{a.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* Input */}
+      <div style={card()}>
+        {fieldLabel("اﻟﻨﺺ اﻟﻤﺪﺧﻞ")}
+        <textarea
+          style={{...inputCss, minHeight:120, resize:"vertical", lineHeight:1.7, display:"block"}}
+          value={input} onChange={e=>setInput(e.target.value)}
+          placeholder={mode==="encrypt"?"ﻛﺘﺐ اﻟﻨﺺ اﻟﺬي ﺗﺮﯾﺪ ﺗﺸﻔﯿﺮه...":"اﻟﺼﻖ اﻟﻨﺺ اﻟﻤﺸﻔﺮ ﻟﻔﻜّﮫ
+        />
+        <div style={{display:"flex", justifyContent:"space-between", marginTop:8, fontSize:13, color:C.dim, fontFamily:C.mono}}>
+          <span>{input.length} ﺣﺮف · {new Blob([input]).size} byte</span>
+          <button onClick={()=>setInput("")} style={{background:"none",border:"none",color:"#ff607a",cursor:"pointer",fontSize:13,fontFamily:C.mono}}>
+        </div>
+      </div>
+":" "}</button>
+      {/* Password */}
+      {algo.need_pw && (
+        <div style={card()}>
+          {fieldLabel("ﻛﻠﻤﺔ اﻟﻤﺮور / اﻟﻤﻔﺘﺎح")}
+          <div style={{display:"flex", gap:10}}>
+            <div style={{position:"relative", flex:1}}>
+              <input type={showPw?"text":"password"} style={inputCss}
+                value={password} onChange={e=>setPassword(e.target.value)}
+                placeholder="أدﺧﻞ ﻣﻔﺘﺎح اﻟﺘﺸﻔﯿﺮ..."/>
+              <button onClick={()=>setShowPw(v=>!v)} style={{
+                position:"absolute", left:13, top:"50%", transform:"translateY(-50%)",
+                background:"none", border:"none", color:"#00e87a55", cursor:"pointer", fontSize:17, lineHeight:1,
+              }}>{showPw?"
+            </div>
+            <Btn color={C.blue} hollow onClick={()=>setPassword(genPwd(18))}>ﺗﻮﻟﯿﺪ</Btn>
+          </div>
+          {password && (
+            <div style={{marginTop:14}}>
+              <div style={{display:"flex", justifyContent:"space-between", marginBottom:7, fontSize:14, fontFamily:C.mono}}>
+                <span style={{color:C.dim}}>ﻗﻮة اﻟﻤﻔﺘﺎح</span>
+                <span style={{color:sColor, fontWeight:700}}>{sLabel}</span>
+              </div>
+              <div style={{background:"rgba(255,255,255,0.06)", borderRadius:4, height:6, overflow:"hidden"}}>
+                <div style={{height:"100%", width:`${strength}%`, borderRadius:4,
+                  background:`linear-gradient(90deg,${sColor}66,${sColor})`,
+                  boxShadow:`0 0 8px ${sColor}55`, transition:"width .4s, background .4s"}}/>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {/* Caesar shift */}
+      {algoId==="caesar" && (
+        <div style={card()}>
+          {fieldLabel(`ﻗﯿﻤﺔ اﻹزاﺣﺔ — ${shift}`)}
+          <div style={{display:"flex", alignItems:"center", gap:14}}>
+            <span style={{fontSize:13, color:C.dim, fontFamily:C.mono, minWidth:14}}>1</span>
+            <input type="range" min={1} max={25} value={shift} onChange={e=>setShift(e.target.value)}
+              style={{flex:1, accentColor:"#ff9044", cursor:"pointer"}}/>
+            <span style={{fontSize:13, color:C.dim, fontFamily:C.mono, minWidth:18}}>25</span>
+          </div>
+        </div>
+      )}
+      {/* Run Button */}
+      <button onClick={run} disabled={loading} style={{
+        width:"100%", padding:"17px 0", borderRadius:11,
+        border:`1px solid ${mode==="encrypt"?C.green:C.blue}`,
+        background:mode==="encrypt"?"rgba(0,232,122,0.12)":"rgba(0,200,255,0.12)",
+        color:mode==="encrypt"?C.green:C.blue,
+        fontFamily:C.body, fontWeight:700, fontSize:19, letterSpacing:4,
+        cursor:loading?"not-allowed":"pointer", opacity:loading?0.65:1,
+        boxShadow:`0 0 28px ${mode==="encrypt"?"rgba(0,232,122,0.15)":"rgba(0,200,255,0.15)"}`,
+        transition:"all .25s",
+      }}>{loading?"⟳  ﺟﺎري اﻟﻤﻌﺎﻟﺠﺔ...":mode==="encrypt"?"
+      {/* Status */}
+      {status && (
+        <div style={{>button/<}"ﺗﺸﻔﯿﺮ اﻵن":"  ﻓﻚ اﻟﺘﺸﻔﯿﺮ اﻵن 
+ 
+          padding:"14px 20px", borderRadius:10, textAlign:"center",
+          border:`1px solid ${status.ok?"#00e87a44":"#ff440044"}`,
+          background:status.ok?"rgba(0,232,122,0.07)":"rgba(255,68,0,0.07)",
+          color:status.ok?C.green:"#ff6a6a",
+          fontFamily:C.mono, fontSize:15, letterSpacing:1,
+        }}>{status.msg}</div>
+      )}
+      {/* Output */}
+      {output && (
+        <div style={{...card(), border:"1px solid rgba(0,232,122,0.28)", boxShadow:"0 0 28px rgba(0,232,122,0.07)"}}>
+          <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:14}}>
+            {fieldLabel("اﻟﻨﺘﯿﺠﺔ")}
+            <div style={{display:"flex", gap:9, marginBottom:10}}>
+              <Btn color="#f5c842" hollow onClick={swapIO} style={{padding:"8px 16px",fontSize:14}}>
+              <Btn color={C.green} hollow onClick={()=>copy(output)} style={{padding:"8px 16px",fontSize:14}}>{copied?"
+            </div>
+          </div>
+          <div style={{...inputCss, display:"block", overflowY:"auto", wordBreak:"break-all",
+            lineHeight:1.8, color:"#00e87a", whiteSpace:"pre-wrap",
+            maxHeight:190, borderColor:"rgba(0,232,122,0.22)",
+            background:"rgba(0,232,122,0.04)", minHeight:60}}>{output}</div>
+          <div style={{marginTop:16, display:"flex", gap:9, flexWrap:"wrap", alignItems:"stretch"}}>
+            <input placeholder="اﺳﻢ ﻟﻠﺤﻔﻆ ﻓﻲ اﻟﺨﺰﻧﺔ..." style={{...inputCss, flex:1, minWidth:130, padding:"10px 14px"}}
+              value={vName} onChange={e=>setVName(e.target.value)}/>
+            <select value={vCat} onChange={e=>setVCat(e.target.value)}
+              style={{...inputCss, width:"auto", cursor:"pointer", padding:"10px 13px"}}>
+              {CATS.map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+            <Btn color="#cc88ff" onClick={saveVault} style={{whiteSpace:"nowrap"}}>
+          </div>
+        </div>
+      )}
+    </div>
+  );>Btn/<ﺣﻔﻆ
+ 
+  /* ─── VAULT SCREEN ─── */
+  const VaultScreen = () => (
+    <div style={{paddingTop:18}}>
+      <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16}}>
+        <div>
+          <div style={{fontFamily:C.mono, fontSize:15, color:C.green, letterSpacing:2}}> PERSONAL VAULT</div>
+          <div style={{fontSize:14, color:C.dim, marginTop:3}}>{vault.length} ﻋﻨﺼﺮ ﻣﺤﻔﻮظ</div>
+        </div>
+        {vault.length>0 && <Btn color="#ff607a" hollow onClick={()=>setVault([])}>ﺣﺬف اﻟﻜﻞ</Btn>}
+      </div>
+      {vault.length===0 ? (
+        <div style={{...card({padding:"70px 20px"}), textAlign:"center"}}>
+          <div style={{fontSize:56, marginBottom:18, opacity:.4}}> </div>
+          <div style={{fontFamily:C.mono, letterSpacing:3, fontSize:15, color:"#2a5a4a"}}>VAULT EMPTY</div>
+          <div style={{fontSize:14, marginTop:9, color:"#1a3a2a"}}>ﻗﻢ ﺑﺘﺸﻔﯿﺮ ﻧﺺ واﺣﻔﻈﮫ ھﻨﺎ</div>
+        </div>
+      ) : vault.map((item,i)=>(
+        <div key={item.id} style={{...card({marginBottom:14})}}>
+          <div style={{display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:12, gap:8}}>
+            <div>
+              <div style={{fontWeight:700, fontSize:18, color:"#c8ffdc", marginBottom:6}}>{item.name}</div>
+              <div style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
+                <span style={{fontSize:13, color:C.dim, fontFamily:C.mono}}>{item.cat}</span>
+                <span style={{fontSize:11, color:item.algoColor, border:`1px solid ${item.algoColor}33`,
+                  background:`${item.algoColor}10`, borderRadius:20, padding:"3px 10px", fontFamily:C.mono}}>{item.algo}</span>
+                <span style={{fontSize:11, color:item.mode==="encrypt"?C.green:C.blue, fontFamily:C.mono}}>
+                  {item.mode==="encrypt"?"ENC":"DEC"}</span>
+              </div>
+            </div>
+            <div style={{display:"flex", gap:8, flexShrink:0}}>
+              <Btn color="#f5c842" hollow onClick={()=>{setInput(item.data);setMode("decrypt");setScreen("main");}} style={{padding:"7px 13px",fontSize:14}}>
+              <Btn color={C.blue} hollow onClick={()=>copy(item.data)} style={{padding:"7px 13px",fontSize:14}}>
+              <Btn color="#ff607a" hollow onClick={()=>setVault(v=>v.filter((_,j)=>j!==i))} style={{padding:"7px 13px",fontSize:14}}>
+            </div>
+          </div>
+          <div style={{fontFamily:C.mono, fontSize:13, color:"#00e87a44", wordBreak:"break-all",
+            maxHeight:52, overflow:"hidden", background:"rgba(0,232,122,0.04)",
+            padding:"9px 13px", borderRadius:7, borderRight:"2px solid #00e87a1a"}}>
+            {item.data.slice(0,160)}{item.data.length>160?"…":""}
+          </div>
+          <div style={{marginTop:10, fontSize:12, color:"#2a5a4a", fontFamily:C.mono}}> {item.date}</div>
+        </div>
+      ))}
+    </div>
+  );
+  /* ─── GENERATOR SCREEN ─── */
+  const GeneratorScreen = () => (
+    <div style={{paddingTop:18, display:"flex", flexDirection:"column", gap:16}}>
+      <div style={card()}>
+        <div style={{fontFamily:C.mono, fontSize:15, color:C.green, letterSpacing:2, marginBottom:18}}>
+        <div style={{display:"flex", alignItems:"center", gap:14, marginBottom:20}}>
+          <span style={{fontSize:14, color:C.dim, fontFamily:C.mono, whiteSpace:"nowrap", minWidth:80}}>>strong style={{color:C.green}}>{genLen}</strong< :اﻟﻄﻮل
+
+          </span>
+          <input type="range" min={8} max={64} value={genLen} onChange={e=>setGenLen(+e.target.value)}
+            style={{flex:1, accentColor:C.green, cursor:"pointer"}}/>
+          <span style={{fontSize:14, color:C.dim, fontFamily:C.mono, minWidth:22}}>64</span>
+        </div>
+        <button onClick={()=>setGenPw(genPwd(genLen))} style={{
+          width:"100%", padding:"15px 0", borderRadius:10, border:`1px solid ${C.green}`,
+          background:"rgba(0,232,122,0.1)", color:C.green, fontFamily:C.body,
+          fontWeight:700, fontSize:18, letterSpacing:3, cursor:"pointer",
+          boxShadow:"0 0 22px rgba(0,232,122,0.12)",
+        }}>  >button/<ﺗﻮﻟﯿﺪ ﻛﻠﻤﺔ ﻣﺮو
+ر
+        {genPw && (
+          <div style={{marginTop:18}}>
+            <div style={{padding:"15px 18px", borderRadius:10, marginBottom:13,
+              background:"rgba(0,232,122,0.06)", border:"1px solid rgba(0,232,122,0.2)",
+              fontFamily:C.mono, fontSize:16, color:C.green, wordBreak:"break-all",
+              letterSpacing:2, lineHeight:2, textShadow:"0 0 12px rgba(0,232,122,0.25)"}}>{genPw}</div>
+            <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:10}}>
+              <Btn color={C.green} onClick={()=>copy(genPw)} style={{width:"100%",textAlign:"center"}}>
+                {copied?"✓ ُﺴﺨﺖ":" ﻧﺴﺦ}"ﻧ
+
+              </Btn>
+              <Btn color="#cc88ff" onClick={()=>{setPassword(genPw);setScreen("main");setAlgoId("aes256");}} style={{width:"100%",textAlign:"center"}}>اﺳﺘﺨﺪم ﻛﻤﻔﺘﺎح
+
+              </Btn>
+            </div>
+          </div>
+        )}
+      </div>
+      <div style={card()}>
+        <div style={{fontFamily:C.mono, fontSize:12, color:"#00e87a44", letterSpacing:3, marginBottom:16,
+          display:"flex", alignItems:"center", gap:8}}>
+          <span style={{flex:1,height:1,background:"#00e87a18"}}/>ﻧﺼﺎﺋﺢ اﻷﻣﺎن<span style={{flex:1,height:1,background:"#00e87a18"}}/>
+        </div>
+        {[,]"اﺳﺘﺨﺪم ﻛﻠﻤﺔ ﻣﺮور ﻣﺨﺘﻠﻔﺔ ﻟﻜﻞ ﻋﻤﻠﯿﺔ ﺗﺸﻔﯿﺮ"," "[         
+ 
+          [" ","AES-256 ً,]"ھﻮ اﻷﻗﻮى — اﺳﺘﺨﺪﻣﮫ ﻟﻠﺒﯿﺎﻧﺎت اﻟﺤﺴﺎﺳﺔ ﺟﺪا
+,]"اﺣﺘﻔﻆ ﺑﻨﺴﺨﺔ اﺣﺘﯿﺎﻃﯿﺔ ﻣﻦ ﻣﻔﺎﺗﯿﺤﻚ ﻓﻲ ﻣﻜﺎن آﻣﻦ"," "[         
+ ,]"ﻻ ﺗﺸﺎرك ﻣﻔﺘﺎح اﻟﺘﺸﻔﯿﺮ ﻋﺒﺮ ﻧﻔﺲ اﻟﻘﻨﺎة"," "[         
+ ,]"ﻏﯿّﺮ ﻣﻔﺎﺗﯿﺤﻚ دورﯾﺎً ﻟﻠﺤﺼﻮل ﻋﻠﻰ أﻗﺼﻰ ﺣﻤﺎﯾﺔ"," "[         
+ 
+        ].map(([icon,tip])=>(
+          <div key={tip} style={{display:"flex", gap:14, alignItems:"flex-start", padding:"12px 0", borderBottom:"1px solid rgba(255,255,255,0.04)"}}>
+            <span style={{fontSize:19, flexShrink:0}}>{icon}</span>
+            <span style={{fontSize:15, color:"#6a9aaa", lineHeight:1.6}}>{tip}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+  /* ════ RENDER ════ */
+  return (
+    <>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0}
+        textarea:focus,input[type="text"]:focus,input[type="password"]:focus,select:focus{
+          border-color:rgba(0,232,122,0.45)!important;
+          box-shadow:0 0 0 3px rgba(0,232,122,0.08)!important;
+        }
+        ::-webkit-scrollbar{width:5px}
+        ::-webkit-scrollbar-thumb{background:#00e87a2a;border-radius:4px}
+        select option{background:#07101a;color:#cce8da}
+        button:not(:disabled):hover{filter:brightness(1.15);transform:translateY(-1px)}
+        button:active{transform:translateY(0)!important}
+        @keyframes appFadeIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+      `}</style>
+      {splash && <SplashScreen onDone={handleSplashDone}/>}
+      <div style={{
+        minHeight:"100vh", background:C.bg, fontFamily:C.body, color:C.text, direction:"rtl",
+        backgroundImage:`radial-gradient(ellipse 80% 50% at 50% -10%,rgba(0,232,122,0.08) 0%,transparent 70%),
+          linear-gradient(rgba(0,232,122,0.02) 1px,transparent 1px),
+          linear-gradient(90deg,rgba(0,232,122,0.02) 1px,transparent 1px)`,
+        backgroundSize:"auto,40px 40px,40px 40px",
+        opacity: appIn ? 1 : 0,
+        animation: appIn ? "appFadeIn 0.6s ease forwards" : "none",
+      }}>
+        <div style={{maxWidth:820, margin:"0 auto", padding:"0 20px 80px"}}>
+          {/* 
+── TOP BAR ── */}
+          <div style={{padding:"26px 0 0", borderBottom:"1px solid rgba(0,232,122,0.1)", marginBottom:4}}>
+            <div style={{display:"flex", alignItems:"flex-start", justifyContent:"space-between", flexWrap:"wrap", gap:14, marginBottom:18}}>
+              {/* Logo */}
+              <div>
+                <div style={{fontSize:24, fontWeight:700, letterSpacing:6, color:C.green,
+                  textShadow:"0 0 24px rgba(0,232,122,0.5)", fontFamily:C.mono,
+                  display:"flex", alignItems:"center", gap:12}}>
+                  <span style={{width:36, height:36, borderRadius:9, border:`1px solid ${C.green}44`,
+                    background:"rgba(0,232,122,0.1)", display:"inline-flex",
+                    alignItems:"center", justifyContent:"center", fontSize:18}}>⬡</span>
+                  CIPHER VAULT
+                </div>
+                <div style={{fontSize:11, color:"rgba(0,232,122,0.3)", letterSpacing:4, marginTop:6,
+                  fontFamily:C.mono, paddingRight:48}}>DATA ENCRYPTION SYSTEM  v4.0</div>
+              </div>
+              {/* Nav */}
+              <nav style={{display:"flex", gap:4, background:"rgba(0,0,0,0.3)", padding:5,
+                borderRadius:12, border:"1px solid rgba(0,232,122,0.08)"}}>
+                {[["main"," ","ﺗﺸﻔﯿﺮ"],["vault"," ","اﻟﺨﺰﻧﺔ"],["generator"," ","ﻣﻮﻟّﺪ"]].map(([s,ic,lbl])=>(
+                  <button key={s} onClick={()=>setScreen(s)} style={{
+                    padding:"10px 18px", border:"none", borderRadius:9, cursor:"pointer",
+                    fontFamily:C.body, fontWeight:700, fontSize:15, letterSpacing:1,
+                    background:screen===s?"rgba(0,232,122,0.14)":"transparent",
+                    color:screen===s?C.green:"#3a6a5a",
+                    boxShadow:screen===s?"0 0 14px rgba(0,232,122,0.12)":"none",
+                    transition:"all .2s", display:"flex", alignItems:"center", gap:6,
+                  }}><span>{ic}</span><span>{lbl}</span></button>
+                ))}
+              </nav>
+            </div>
+            {/* Stats strip */}
+            <div style={{display:"flex", flexWrap:"nowrap", overflowX:"auto", paddingBottom:16}}>
+              {[
+                {lbl:"ALGO",  val:algo.label,                              color:algo.color},
+                {lbl:"MODE",  val:mode==="encrypt"?"ENCRYPT":"DECRYPT",    color:mode==="encrypt"?C.green:C.blue},
+                {lbl:"VAULT", val:`${vault.length} items`,                 color:"#cc88ff"},
+                {lbl:"INPUT", val:`${input.length} chars`,                 color:"#f5c842"},
+              ].map(({lbl,val,color},i,arr)=>(
+                <div key={lbl} style={{display:"flex", flexDirection:"column", gap:4, padding:"7px 20px",
+                  borderRight:i<arr.length-1?"1px solid rgba(0,232,122,0.08)":"none", flexShrink:0}}>
+                  <span style={{fontSize:10, color:"#1a4a3a", fontFamily:C.mono, letterSpacing:2}}>{lbl}</span>
+                  <span style={{fontSize:14, color, fontFamily:C.mono, textShadow:`0 0 8px ${color}44`, fontWeight:700}}>{val}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          {screen==="main"      && <MainScreen/>}
+          {screen==="vault"     && <VaultScreen/>}
+          {screen==="generator" && <GeneratorScreen/>}
+        </div>
+      </div>
+    </>
+  );
+}
